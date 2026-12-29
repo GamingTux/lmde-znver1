@@ -128,7 +128,8 @@ for idx in "${!ALL_PKGS[@]}"; do
                 *-dbgsym_*.deb|*-dbg_*.deb|*-doc_*.deb|*-dev_*.deb|*-examples_*.deb) continue ;;
             esac
             if [[ "$ONLY_MULTIARCH_I386_LIBS" == "1" ]]; then
-                [[ "$bn" == lib*_i386.deb ]] || continue
+                [[ "$bn" == *_i386.deb ]] || continue
+                [[ "$(dpkg-deb -f "$f" Multi-Arch 2>/dev/null || true)" == "same" ]] || continue
             fi
             debs+=("$f")
         done
