@@ -19,7 +19,7 @@ log() {
 log "=== 1. Installing kernel build dependencies & Debian Trixie baseline config ==="
 apt-get update
 apt-get install -y --no-install-recommends \
-    build-essential bc bison flex libssl-dev libelf-dev kmod cpio rsync \
+    build-essential bc bison flex libssl-dev libelf-dev libdw-dev debhelper kmod cpio rsync \
     zstd xz-utils curl ca-certificates python3 dpkg-dev devscripts git \
     linux-image-amd64
 

@@ -35,6 +35,10 @@ permissions:
   contents: write
   actions: write
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # ==========================================================================
   # Single-runner mode (daily cron, shards=1, or sync_releases_only)
@@ -347,8 +351,6 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               rm -f /etc/apt/sources.list.d/debian.sources
               printf "%s\n" \
-                "deb [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport" \
-                "deb-src [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport" \
                 "deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
                 "deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
                 "deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
