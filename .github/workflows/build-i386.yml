@@ -1,0 +1,170 @@
+name: Build i386 Multi-Arch Libraries (-march=znver1) for LMDE 7
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Force full rebuild of all 124 i386 Multi-Arch libraries'
+        required: false
+        type: boolean
+        default: false
+      sync_to_repo:
+        description: 'Trigger gh-pages APT repo sync after publish'
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: '0 4 * * *'
+
+concurrency:
+  group: build-i386-znver1
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch existing gh-pages repo for delta skip
+        run: |
+          if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
+            mkdir -p ./repo
+          elif git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" ./repo; then
+            rm -rf ./repo/.git
+          else
+            mkdir -p ./repo
+          fi
+
+      - name: Build i386 Multi-Arch shard ${{ matrix.shard }} / 4
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/i386-out
+          chmod -R 0777 /tmp/i386-out
+          docker pull --platform linux/386 i386/debian:trixie
+          docker run --rm --init --platform linux/386 \
+            --network=host \
+            --security-opt seccomp=unconfined \
+            -v "${GITHUB_WORKSPACE}:/src" \
+            -v /tmp/i386-out:/out \
+            -e SHARD_INDEX="${{ matrix.shard }}" \
+            -e SHARD_TOTAL="4" \
+            -e SHARD_OUTPUT_DIR=/out \
+            -e PKG_LIST=/src/packages-i386.txt \
+            -e ONLY_MULTIARCH_I386_LIBS="1" \
+            -e BUILD_JOBS="$(nproc)" \
+            -w /src \
+            i386/debian:trixie \
+            linux32 /bin/bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              rm -f /etc/apt/sources.list.d/debian.sources
+              printf "%s\n" \
+                "deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
+                "deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
+                "deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
+                "deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
+                "deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware" \
+                "deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware" \
+                > /etc/apt/sources.list.d/lmde.list
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates curl python3 build-essential devscripts equivs fakeroot
+              chmod +x ./build-repo.sh
+              ./build-repo.sh
+            '
+          ls -lh /tmp/i386-out/
+
+      - name: Upload i386 shard artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: i386-shard-${{ matrix.shard }}
+          path: /tmp/i386-out/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  publish-i386:
+    needs: [build-shard]
+    if: always() && needs.build-shard.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all i386 shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-i386
+          pattern: i386-shard-*
+          merge-multiple: true
+
+      - name: Bundle & publish i386 Multi-Arch .debs to GitHub Release (i386-znver1-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="i386-znver1-latest"
+          POOL="/tmp/i386-pool"
+          rm -rf "$POOL"
+          mkdir -p "$POOL"
+
+          if [[ "${{ inputs.force_rebuild }}" != "true" ]]; then
+            OLD_URL="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+              | jq -r '.assets[] | select(.name == "i386-znver1-debs.tar.gz") | .browser_download_url' 2>/dev/null || true)"
+            if [[ -n "$OLD_URL" ]]; then
+              curl -fsSL "$OLD_URL" | tar -xz -C "$POOL" || true
+            fi
+          fi
+
+          if [[ -d all-i386 ]]; then
+            find all-i386 -type f -name '*_i386.deb' -exec cp -f {} "$POOL/" \;
+            if ls all-i386/.failed_pkgs_* >/dev/null 2>&1; then
+              echo "=== Failed i386 packages across shards ==="
+              cat all-i386/.failed_pkgs_*
+            fi
+          fi
+
+          python3 ./scripts/prune-old-debs.py "$POOL" || true
+          DEB_CNT="$(find "$POOL" -maxdepth 1 -type f -name '*_i386.deb' | wc -l)"
+          echo "Total i386 Multi-Arch .debs: ${DEB_CNT}"
+          if [[ "$DEB_CNT" -eq 0 ]]; then
+            echo "No i386 .deb files produced; skipping release publish."
+            exit 0
+          fi
+
+          tar -C "$POOL" -czf /tmp/i386-znver1-debs.tar.gz .
+          (cd /tmp && sha256sum i386-znver1-debs.tar.gz > SHA256SUMS.txt)
+          SIZE_MB="$(du -sm /tmp/i386-znver1-debs.tar.gz | awk '{print $1}')"
+          TITLE="LMDE 7 i386 Multi-Arch Libraries znver1 (${DEB_CNT} .debs, ${SIZE_MB} MiB)"
+          NOTES="Matched \`Multi-Arch: same\` 32-bit (\`i386\`) runtime libraries rebuilt natively with \`-march=znver1 -mtune=znver1\` for Steam & NVIDIA 32-bit parity."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            for old_a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+              gh release delete-asset "$TAG" "$old_a" --yes || true
+            done
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
+            gh release upload "$TAG" /tmp/i386-znver1-debs.tar.gz /tmp/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" /tmp/i386-znver1-debs.tar.gz /tmp/SHA256SUMS.txt \
+              --title "$TITLE" --notes "$NOTES" --prerelease
+          fi
+
+      - name: Trigger gh-pages APT repo sync
+        if: ${{ github.event_name == 'schedule' || inputs.sync_to_repo != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run build.yml -f sync_releases_only=true || true

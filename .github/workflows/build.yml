@@ -171,6 +171,14 @@ jobs:
             done
           fi
 
+          # Sync i386-znver1-latest Multi-Arch bundle if available
+          I386_URL="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/i386-znver1-latest" \
+            | jq -r '.assets[] | select(.name == "i386-znver1-debs.tar.gz") | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$I386_URL" ]]; then
+            curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
+          fi
+
           # Sync kernel-znver1-latest release .debs if available
           KURLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/kernel-znver1-latest" \
@@ -180,6 +188,14 @@ jobs:
             for u in $KURLS; do
               curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
             done
+          fi
+
+          # Sync i386-znver1-latest Multi-Arch bundle if available
+          I386_URL="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/i386-znver1-latest" \
+            | jq -r '.assets[] | select(.name == "i386-znver1-debs.tar.gz") | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$I386_URL" ]]; then
+            curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
           fi
 
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
@@ -308,74 +324,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-  build-i386:
-    needs: plan-shards
-    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Fetch existing gh-pages repo for delta skip
-        run: |
-          if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
-            mkdir -p ./repo
-          elif git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" ./repo; then
-            rm -rf ./repo/.git
-          else
-            mkdir -p ./repo
-          fi
-
-      - name: Build i386 Multi-Arch shard ${{ matrix.shard }} / 4
-        run: |
-          set -euo pipefail
-          mkdir -p /tmp/i386-out
-          chmod -R 0777 /tmp/i386-out
-          docker pull --platform linux/386 i386/debian:trixie
-          docker run --rm --init --platform linux/386 \
-            -v "${GITHUB_WORKSPACE}:/src" \
-            -v /tmp/i386-out:/out \
-            -e SHARD_INDEX="${{ matrix.shard }}" \
-            -e SHARD_TOTAL="4" \
-            -e SHARD_OUTPUT_DIR=/out \
-            -e PKG_LIST=/src/packages-i386.txt \
-            -e ONLY_MULTIARCH_I386_LIBS="1" \
-            -e BUILD_JOBS="$(nproc)" \
-            -w /src \
-            i386/debian:trixie \
-            linux32 /bin/bash -euo pipefail -c '
-              export DEBIAN_FRONTEND=noninteractive
-              rm -f /etc/apt/sources.list.d/debian.sources
-              printf "%s\n" \
-                "deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
-                "deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
-                "deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
-                "deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
-                "deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware" \
-                "deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware" \
-                > /etc/apt/sources.list.d/lmde.list
-              apt-get update
-              apt-get install -y --no-install-recommends ca-certificates curl python3 build-essential devscripts equivs fakeroot
-              chmod +x ./build-repo.sh
-              ./build-repo.sh
-            '
-          ls -lh /tmp/i386-out/
-
-      - name: Upload i386 Multi-Arch shard artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shard-i386-${{ matrix.shard }}
-          path: /tmp/i386-out/
-          if-no-files-found: ignore
-          retention-days: 1
-
   publish-shards:
-    needs: [plan-shards, build-shard, build-i386]
+    needs: [plan-shards, build-shard]
     if: always() && needs.build-shard.result != 'cancelled' && github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -444,6 +394,14 @@ jobs:
             for u in $KURLS; do
               curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
             done
+          fi
+
+          # Sync i386-znver1-latest Multi-Arch bundle if available
+          I386_URL="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/i386-znver1-latest" \
+            | jq -r '.assets[] | select(.name == "i386-znver1-debs.tar.gz") | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$I386_URL" ]]; then
+            curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
           fi
 
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
