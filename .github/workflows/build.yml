@@ -157,6 +157,27 @@ jobs:
             done
           fi
 
+          KURLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/kernel-znver1-latest" \
+            | jq -r '.assets[] | select(.name | endswith(".deb")) | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$KURLS" ]]; then
+            rm -f "$REPO_DIR/pool/main/linux-image-"*lmde-znver1*.deb "$REPO_DIR/pool/main/linux-headers-"*lmde-znver1*.deb
+            for u in $KURLS; do
+              curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
+            done
+          fi
+
+          # Sync kernel-znver1-latest release .debs if available
+          KURLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/kernel-znver1-latest" \
+            | jq -r '.assets[] | select(.name | endswith(".deb")) | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$KURLS" ]]; then
+            rm -f "$REPO_DIR/pool/main/linux-image-"*lmde-znver1*.deb "$REPO_DIR/pool/main/linux-headers-"*lmde-znver1*.deb
+            for u in $KURLS; do
+              curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
+            done
+          fi
+
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
 
           cd "$REPO_DIR"
@@ -409,6 +430,16 @@ jobs:
           if [[ -n "$URLS" ]]; then
             rm -f "$REPO_DIR/pool/main/zlib1g_"*.deb "$REPO_DIR/pool/main/zlib1g-dev_"*.deb
             for u in $URLS; do
+              curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
+            done
+          fi
+
+          KURLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/kernel-znver1-latest" \
+            | jq -r '.assets[] | select(.name | endswith(".deb")) | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$KURLS" ]]; then
+            rm -f "$REPO_DIR/pool/main/linux-image-"*lmde-znver1*.deb "$REPO_DIR/pool/main/linux-headers-"*lmde-znver1*.deb
+            for u in $KURLS; do
               curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
             done
           fi

@@ -1,0 +1,114 @@
+name: Build Linux 6.18 LTS -march=znver1 Desktop Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: 'Optional exact 6.18.x version (leave empty for latest 6.18 LTS)'
+        required: false
+        default: ''
+      sync_to_repo:
+        description: 'Trigger gh-pages APT repo sync after publish'
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: '15 2 * * *'
+
+concurrency:
+  group: build-kernel-znver1
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_build: ${{ steps.chk.outputs.should_build }}
+      kernel_ver: ${{ steps.chk.outputs.kernel_ver }}
+    steps:
+      - id: chk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REQ_VER="${{ inputs.kernel_version || '' }}"
+          if [[ -n "$REQ_VER" ]]; then
+            UP_VER="$REQ_VER"
+          else
+            UP_VER="$(curl -fsSL https://www.kernel.org/releases.json | python3 -c '
+          import json, sys
+          for r in json.load(sys.stdin)["releases"]:
+              if r["version"].startswith("6.18."):
+                  print(r["version"])
+                  break
+          ')"
+          fi
+          echo "kernel_ver=${UP_VER}" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" != "schedule" ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CUR_TITLE="$(gh release view kernel-znver1-latest -R "${GITHUB_REPOSITORY}" --json name --jq '.name' 2>/dev/null || echo '')"
+          if [[ -n "$UP_VER" && "$CUR_TITLE" == *"Linux ${UP_VER}-lmde-znver1"* ]]; then
+            echo "Kernel ${UP_VER}-lmde-znver1 already up to date."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-publish:
+    needs: check-upstream
+    if: ${{ !cancelled() && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & NVIDIA-DKMS-verify Linux 6.18 LTS (-march=znver1) inside debian:trixie
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/kernel-work/out
+          chmod -R 0777 /tmp/kernel-work
+          docker pull debian:trixie
+          docker run --rm --init \
+            -v /tmp/kernel-work:/work \
+            -v "${GITHUB_WORKSPACE}:/repo:ro" \
+            -e KERNEL_VERSION="${{ needs.check-upstream.outputs.kernel_ver }}" \
+            -e BUILD_JOBS="$(nproc)" \
+            debian:trixie \
+            bash /repo/scripts/build-kernel.sh
+          ls -lh /tmp/kernel-work/out/
+
+      - name: Publish verified kernel .debs to GitHub Release (kernel-znver1-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="kernel-znver1-latest"
+          KVER="$(cat /tmp/kernel-work/out/kernel_ver.txt)"
+          PKGVER="$(cat /tmp/kernel-work/out/pkg_ver.txt)"
+          TITLE="Linux ${KVER}-lmde-znver1 (${PKGVER})"
+          NOTES="Custom **Linux ${KVER} LTS** desktop/gaming kernel for LMDE 7 amd64 built with **GCC 14, \`-march=znver1 -mtune=znver1\`, \`PREEMPT\`, \`1000 Hz\`, \`NTSYNC\`, MGLRU, BBR, Btrfs/ZRAM zstd**, and verified against **NVIDIA Open DKMS**."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            for old_a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+              gh release delete-asset "$TAG" "$old_a" --yes || true
+            done
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
+            gh release upload "$TAG" /tmp/kernel-work/out/*.deb /tmp/kernel-work/out/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" /tmp/kernel-work/out/*.deb /tmp/kernel-work/out/SHA256SUMS.txt \
+              --title "$TITLE" --notes "$NOTES" --prerelease
+          fi
+
+      - name: Trigger gh-pages APT repo sync
+        if: ${{ github.event_name == 'schedule' || inputs.sync_to_repo != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run build.yml -f sync_releases_only=true || true
