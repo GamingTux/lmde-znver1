@@ -116,8 +116,11 @@ for idx in "${!ALL_PKGS[@]}"; do
         SRC_SUBDIR="$(find "$BDIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
         [[ -d "$SRC_SUBDIR" ]]
         cd "$SRC_SUBDIR"
+        ORIG_DATE="$(dpkg-parsechangelog -S Date)"
+        export SOURCE_DATE_EPOCH="$(dpkg-parsechangelog -S Timestamp)"
         dch --newversion "$target_ver" --distribution gigi --force-distribution \
             "Rebuild optimized for AMD Zen 1 (-march=znver1)."
+        sed -i "0,/^ -- .*$/s|^ -- .*$| -- ${DEBFULLNAME} <${DEBEMAIL}>  ${ORIG_DATE}|" debian/changelog
         dpkg-buildpackage -b -uc -us
     ); then
         shopt -s nullglob
