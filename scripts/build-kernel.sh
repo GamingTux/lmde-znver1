@@ -18,7 +18,7 @@ log() {
 
 log "=== 1. Configuring Debian trixie-backports & installing build dependencies ==="
 cat > /etc/apt/sources.list.d/trixie-backports.list <<'EOF'
-deb https://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
 EOF
 apt-get update
 apt-get install -y --no-install-recommends \
