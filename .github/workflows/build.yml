@@ -325,16 +325,16 @@ jobs:
               ${prefix} /bin/bash -euo pipefail -c '
                 export DEBIAN_FRONTEND=noninteractive
                 rm -f /etc/apt/sources.list.d/debian.sources
-                cat > /etc/apt/sources.list.d/lmde.list <<EOF
-deb [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
-deb-src [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
-deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
-deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
-deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
-deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
-EOF
+                printf "%s\n" \
+                  "deb [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport" \
+                  "deb-src [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport" \
+                  "deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
+                  "deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
+                  "deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
+                  "deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware" \
+                  "deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware" \
+                  "deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware" \
+                  > /etc/apt/sources.list.d/lmde.list
                 apt-get update
                 apt-get install -y --no-install-recommends ca-certificates curl python3 build-essential devscripts equivs fakeroot
                 chmod +x ./build-repo.sh
