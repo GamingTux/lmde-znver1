@@ -26,7 +26,7 @@ chmod 644 "$KEYRING"
 
 echo "==> Configuring APT source (/etc/apt/sources.list.d/lmde-znver1.list)"
 cat > /etc/apt/sources.list.d/lmde-znver1.list <<EOF
-deb [arch=amd64 signed-by=${KEYRING}] ${REPO_URL} gigi main
+deb [arch=amd64,i386 signed-by=${KEYRING}] ${REPO_URL} gigi main
 EOF
 
 echo "==> Configuring Equal-700 APT pinning (/etc/apt/preferences.d/lmde-znver1.pref)"

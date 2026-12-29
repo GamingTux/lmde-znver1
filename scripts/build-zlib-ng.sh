@@ -17,10 +17,12 @@ log() {
     printf '[%s] [zlib-ng-znver1] %s\n' "$(date -u +%H:%M:%S)" "$*"
 }
 
-log "=== 1. Installing Clang-19, LLD-19, CMake, Ninja & packaging tools ==="
+log "=== 1. Installing Clang-19, LLD-19, CMake, Ninja, i386 multilib & packaging tools ==="
+dpkg --add-architecture i386
 apt-get update
 apt-get install -y --no-install-recommends \
     clang-19 lld-19 llvm-19 libclang-rt-19-dev \
+    gcc-multilib libc6-dev-i386 \
     cmake ninja-build dpkg-dev devscripts binutils \
     git curl ca-certificates python3 gzip zlib1g zlib1g-dev xz-utils
 
@@ -36,12 +38,14 @@ STOCK_VER="$(apt-cache policy zlib1g | awk '/Candidate:/{print $2; exit}')"
 TARGET_VER="${STOCK_VER}+c0zn1"
 log "Stock Debian zlib1g=${STOCK_VER} -> Target Equal-700 version=${TARGET_VER}"
 
-(cd "$STOCK_DIR" && apt-get download "zlib1g=${STOCK_VER}" "zlib1g-dev=${STOCK_VER}")
-STOCK_ZLIB_DEB="$(ls -1 "${STOCK_DIR}"/zlib1g_*.deb | head -n 1)"
-STOCK_DEV_DEB="$(ls -1 "${STOCK_DIR}"/zlib1g-dev_*.deb | head -n 1)"
-mkdir -p "${STOCK_DIR}/ctrl_rt" "${STOCK_DIR}/ctrl_dev"
+(cd "$STOCK_DIR" && apt-get download "zlib1g:amd64=${STOCK_VER}" "zlib1g-dev:amd64=${STOCK_VER}" "zlib1g:i386=${STOCK_VER}")
+STOCK_ZLIB_DEB="$(ls -1 "${STOCK_DIR}"/zlib1g_*_amd64.deb | head -n 1)"
+STOCK_DEV_DEB="$(ls -1 "${STOCK_DIR}"/zlib1g-dev_*_amd64.deb | head -n 1)"
+STOCK_ZLIB_I386_DEB="$(ls -1 "${STOCK_DIR}"/zlib1g_*_i386.deb | head -n 1)"
+mkdir -p "${STOCK_DIR}/ctrl_rt" "${STOCK_DIR}/ctrl_dev" "${STOCK_DIR}/ctrl_i386"
 dpkg-deb -e "$STOCK_ZLIB_DEB" "${STOCK_DIR}/ctrl_rt"
 dpkg-deb -e "$STOCK_DEV_DEB" "${STOCK_DIR}/ctrl_dev"
+dpkg-deb -e "$STOCK_ZLIB_I386_DEB" "${STOCK_DIR}/ctrl_i386"
 
 log "=== 3. Fetching zlib-ng ${ZLIB_NG_TAG} source ==="
 SRC_DIR="${WORK_DIR}/zlib-ng"
@@ -197,13 +201,75 @@ EOF
 
 OUT_RT_DEB="${OUT_DIR}/zlib1g_${TARGET_VER}_amd64.deb"
 OUT_DEV_DEB="${OUT_DIR}/zlib1g-dev_${TARGET_VER}_amd64.deb"
+OUT_I386_DEB="${OUT_DIR}/zlib1g_${TARGET_VER}_i386.deb"
 dpkg-deb -Zxz -z9 --root-owner-group -b "$PKG_RT" "$OUT_RT_DEB"
 dpkg-deb -Zxz -z9 --root-owner-group -b "$PKG_DEV" "$OUT_DEV_DEB"
 
-log "=== 8. Running ABI symbol parity & LD_PRELOAD smoke verification ==="
-python3 "${REPO_DIR}/scripts/verify-zlib-ng.py" "$OUT_RT_DEB" "$STOCK_ZLIB_DEB"
+log "=== 7b. Building & packaging zlib1g:i386 (${TARGET_VER}) for Multi-Arch: same ==="
+BI386_DIR="${WORK_DIR}/build_i386"
+STAGE_I386="${WORK_DIR}/stage_i386"
+PKG_I386="${WORK_DIR}/pkg_zlib1g_i386"
+rm -rf "$BI386_DIR" "$STAGE_I386" "$PKG_I386"
+cmake -S "$SRC_DIR" -B "$BI386_DIR" \
+    -G Ninja \
+    -DCMAKE_C_COMPILER="$CC_BIN" \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib/i386-linux-gnu \
+    -DZLIB_COMPAT=ON \
+    -DZLIB_ENABLE_TESTS=OFF \
+    -DWITH_GTEST=OFF \
+    -DWITH_NATIVE_INSTRUCTIONS=OFF \
+    -DWITH_OPTIM=ON \
+    -DWITH_AVX2=ON \
+    -DWITH_PCLMULQDQ=ON \
+    -DWITH_SSE42=ON \
+    -DWITH_SSSE3=ON \
+    -DBUILD_SHARED_LIBS=ON \
+    -DCMAKE_C_FLAGS="-m32 -O3 -march=znver1 -mtune=znver1" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-m32 -fuse-ld=lld -Wl,-O2 -Wl,-z,relro -Wl,-z,now"
+cmake --build "$BI386_DIR" -j"$JOBS"
+DESTDIR="$STAGE_I386" cmake --install "$BI386_DIR"
 
-(cd "$OUT_DIR" && sha256sum "$(basename "$OUT_RT_DEB")" "$(basename "$OUT_DEV_DEB")" > SHA256SUMS.txt)
+mkdir -p "${PKG_I386}/DEBIAN" "${PKG_I386}/usr/lib/i386-linux-gnu" "${PKG_I386}/usr/share/doc/zlib1g"
+BUILT_I386_SO="$(find "${STAGE_I386}/usr/lib/i386-linux-gnu" -maxdepth 1 -type f -name 'libz.so.1.*' | head -n 1)"
+test -f "$BUILT_I386_SO"
+BUILT_I386_NAME="$(basename "$BUILT_I386_SO")"
+cp -a "$BUILT_I386_SO" "${PKG_I386}/usr/lib/i386-linux-gnu/${BUILT_I386_NAME}"
+strip --strip-unneeded "${PKG_I386}/usr/lib/i386-linux-gnu/${BUILT_I386_NAME}"
+ln -sf "${BUILT_I386_NAME}" "${PKG_I386}/usr/lib/i386-linux-gnu/libz.so.1"
+cp -f "${SRC_DIR}/LICENSE.md" "${PKG_I386}/usr/share/doc/zlib1g/copyright"
+
+for meta in shlibs symbols triggers; do
+    [[ -f "${STOCK_DIR}/ctrl_i386/${meta}" ]] && cp -f "${STOCK_DIR}/ctrl_i386/${meta}" "${PKG_I386}/DEBIAN/${meta}"
+done
+
+INST_KB_I386="$(du -sk "${PKG_I386}/usr" | awk '{print $1}')"
+cat > "${PKG_I386}/DEBIAN/control" <<EOF
+Package: zlib1g
+Source: zlib
+Version: ${TARGET_VER}
+Architecture: i386
+Multi-Arch: same
+Maintainer: LMDE znver1 Project <https://github.com/GamingTux/lmde-znver1>
+Installed-Size: ${INST_KB_I386}
+Depends: libc6 (>= 2.4)
+Breaks: libxml2 (<< 2.7.6.dfsg-2), texlive-binaries (<< 2009-12)
+Conflicts: zlib1 (<= 1:1.0.4-7)
+Section: libs
+Priority: optional
+Homepage: https://github.com/zlib-ng/zlib-ng
+Description: compression library - runtime (zlib-ng ${ZLIB_NG_TAG} znver1 compat, i386)
+ Drop-in ABI-compatible zlib-ng ${ZLIB_NG_TAG} (--zlib-compat, 32-bit Multi-Arch)
+ compiled with -m32 -march=znver1 + AVX2/PCLMULQDQ for AMD Zen 1.
+EOF
+
+dpkg-deb -Zxz -z9 --root-owner-group -b "$PKG_I386" "$OUT_I386_DEB"
+
+log "=== 8. Running ABI symbol parity & LD_PRELOAD smoke verification (amd64 + i386) ==="
+python3 "${REPO_DIR}/scripts/verify-zlib-ng.py" "$OUT_RT_DEB" "$STOCK_ZLIB_DEB"
+python3 "${REPO_DIR}/scripts/verify-zlib-ng.py" "$OUT_I386_DEB" "$STOCK_ZLIB_I386_DEB"
+
+(cd "$OUT_DIR" && sha256sum "$(basename "$OUT_RT_DEB")" "$(basename "$OUT_DEV_DEB")" "$(basename "$OUT_I386_DEB")" > SHA256SUMS.txt)
 printf '%s\n' "$TARGET_VER" > "${OUT_DIR}/pkg_ver.txt"
 printf '%s\n' "$ZLIB_NG_TAG" > "${OUT_DIR}/zlib_ng_tag.txt"
 ls -lh "$OUT_DIR"

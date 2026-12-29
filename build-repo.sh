@@ -121,7 +121,10 @@ for idx in "${!ALL_PKGS[@]}"; do
         shopt -s nullglob
         debs=()
         for f in "$BDIR"/*.deb; do
-            [[ "$(basename "$f")" == *-dbgsym_*.deb ]] && continue
+            bn="$(basename "$f")"
+            case "$bn" in
+                *-dbgsym_*.deb|*-dbg_*.deb|*-doc_*.deb|*-dev_*.deb|*-examples_*.deb) continue ;;
+            esac
             debs+=("$f")
         done
         shopt -u nullglob

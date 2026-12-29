@@ -12,6 +12,7 @@ on:
           - '4'
           - '8'
           - '12'
+          - '16'
         default: '1'
       force_rebuild:
         description: 'Force full rebuild ignoring existing gh-pages pool'
@@ -143,7 +144,7 @@ jobs:
           set -euo pipefail
           SUITE="gigi"
           REPO_DIR="$(pwd)/repo"
-          mkdir -p "$REPO_DIR/pool/main" "$REPO_DIR/dists/${SUITE}/main/binary-amd64"
+          mkdir -p "$REPO_DIR/pool/main" "$REPO_DIR/dists/${SUITE}/main/binary-amd64" "$REPO_DIR/dists/${SUITE}/main/binary-i386"
 
           # Sync zlib-ng-znver1-latest release .debs if available
           URLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -159,14 +160,16 @@ jobs:
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
 
           cd "$REPO_DIR"
-          apt-ftparchive packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
+          apt-ftparchive --arch amd64 packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
           gzip -k -f "dists/${SUITE}/main/binary-amd64/Packages"
+          apt-ftparchive --arch i386 packages pool/main > "dists/${SUITE}/main/binary-i386/Packages"
+          gzip -k -f "dists/${SUITE}/main/binary-i386/Packages"
           apt-ftparchive \
             -o APT::FTPArchive::Release::Origin="LMDE-ZNVER1" \
             -o APT::FTPArchive::Release::Label="LMDE-ZNVER1" \
             -o APT::FTPArchive::Release::Suite="${SUITE}" \
             -o APT::FTPArchive::Release::Codename="${SUITE}" \
-            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Architectures="amd64 i386" \
             -o APT::FTPArchive::Release::Components="main" \
             release "dists/${SUITE}" > "dists/${SUITE}/Release"
 
@@ -322,7 +325,7 @@ jobs:
           set -euo pipefail
           SUITE="gigi"
           REPO_DIR="$(pwd)/repo"
-          mkdir -p "$REPO_DIR/pool/main" "$REPO_DIR/dists/${SUITE}/main/binary-amd64"
+          mkdir -p "$REPO_DIR/pool/main" "$REPO_DIR/dists/${SUITE}/main/binary-amd64" "$REPO_DIR/dists/${SUITE}/main/binary-i386"
 
           if [[ -d all-shards ]]; then
             find all-shards -type f -name '*.deb' -exec cp -f {} "$REPO_DIR/pool/main/" \;
@@ -345,14 +348,16 @@ jobs:
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
 
           cd "$REPO_DIR"
-          apt-ftparchive packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
+          apt-ftparchive --arch amd64 packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
           gzip -k -f "dists/${SUITE}/main/binary-amd64/Packages"
+          apt-ftparchive --arch i386 packages pool/main > "dists/${SUITE}/main/binary-i386/Packages"
+          gzip -k -f "dists/${SUITE}/main/binary-i386/Packages"
           apt-ftparchive \
             -o APT::FTPArchive::Release::Origin="LMDE-ZNVER1" \
             -o APT::FTPArchive::Release::Label="LMDE-ZNVER1" \
             -o APT::FTPArchive::Release::Suite="${SUITE}" \
             -o APT::FTPArchive::Release::Codename="${SUITE}" \
-            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Architectures="amd64 i386" \
             -o APT::FTPArchive::Release::Components="main" \
             release "dists/${SUITE}" > "dists/${SUITE}/Release"
 
