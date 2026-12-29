@@ -206,6 +206,19 @@ jobs:
           rm -f "$REPO_DIR/pool/main/"*-source_*.deb
           find "$REPO_DIR/pool/main" -maxdepth 1 -type f -name '*.deb' -size +95M -print -delete
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
+          python3 - "$REPO_DIR/pool/main" <<'PY'
+          import os, sys
+          pool = sys.argv[1]
+          files = os.listdir(pool)
+          amd64 = {f[:-10] for f in files if f.endswith("_amd64.deb")}
+          removed = 0
+          for f in sorted(files):
+              if f.endswith("_i386.deb") and f[:-9] not in amd64:
+                  print(f"Removing orphan i386 package (no matching amd64): {f}")
+                  os.remove(os.path.join(pool, f))
+                  removed += 1
+          print(f"Orphan i386 cleanup complete: removed {removed} file(s).")
+          PY
 
           cd "$REPO_DIR"
           apt-ftparchive --arch amd64 packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
@@ -425,6 +438,19 @@ jobs:
           rm -f "$REPO_DIR/pool/main/"*-source_*.deb
           find "$REPO_DIR/pool/main" -maxdepth 1 -type f -name '*.deb' -size +95M -print -delete
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
+          python3 - "$REPO_DIR/pool/main" <<'PY'
+          import os, sys
+          pool = sys.argv[1]
+          files = os.listdir(pool)
+          amd64 = {f[:-10] for f in files if f.endswith("_amd64.deb")}
+          removed = 0
+          for f in sorted(files):
+              if f.endswith("_i386.deb") and f[:-9] not in amd64:
+                  print(f"Removing orphan i386 package (no matching amd64): {f}")
+                  os.remove(os.path.join(pool, f))
+                  removed += 1
+          print(f"Orphan i386 cleanup complete: removed {removed} file(s).")
+          PY
 
           cd "$REPO_DIR"
           apt-ftparchive --arch amd64 packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
