@@ -24,6 +24,11 @@ on:
         required: false
         type: boolean
         default: false
+      reuse_shards_run_id:
+        description: 'Optional: Workflow Run ID with finished shard-* artifacts to merge & publish without rebuilding'
+        required: false
+        type: string
+        default: ''
   schedule:
     - cron: '30 3 * * *'
 
@@ -44,7 +49,7 @@ jobs:
   # Single-runner mode (daily cron, shards=1, or sync_releases_only)
   # ==========================================================================
   build-single:
-    if: github.event_name != 'workflow_dispatch' || inputs.sync_releases_only == true || (inputs.shards || '1') == '1'
+    if: (github.event_name != 'workflow_dispatch' || inputs.sync_releases_only == true || (inputs.shards || '1') == '1') && (inputs.reuse_shards_run_id || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 300
     container:
@@ -198,6 +203,8 @@ jobs:
             curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
           fi
 
+          rm -f "$REPO_DIR/pool/main/"*-source_*.deb
+          find "$REPO_DIR/pool/main" -maxdepth 1 -type f -name '*.deb' -size +95M -print -delete
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
 
           cd "$REPO_DIR"
@@ -253,7 +260,7 @@ jobs:
   # Parallel matrix shard mode (shards = 4 / 8 / 12)
   # ==========================================================================
   plan-shards:
-    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1' && (inputs.reuse_shards_run_id || '') == ''
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.gen.outputs.matrix }}
@@ -265,7 +272,7 @@ jobs:
 
   build-shard:
     needs: plan-shards
-    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1' && (inputs.reuse_shards_run_id || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -326,7 +333,7 @@ jobs:
 
   publish-shards:
     needs: [plan-shards, build-shard]
-    if: always() && needs.build-shard.result != 'cancelled' && github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    if: always() && needs.build-shard.result != 'cancelled' && github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && ((inputs.shards || '1') != '1' || (inputs.reuse_shards_run_id || '') != '')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -351,7 +358,18 @@ jobs:
             mkdir -p ./repo
           fi
 
+      - name: Download all shard artifacts (reused run)
+        if: (inputs.reuse_shards_run_id || '') != ''
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.reuse_shards_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: all-shards
+          pattern: shard-*
+          merge-multiple: true
+
       - name: Download all shard artifacts
+        if: (inputs.reuse_shards_run_id || '') == ''
         uses: actions/download-artifact@v4
         with:
           path: all-shards
@@ -404,6 +422,8 @@ jobs:
             curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
           fi
 
+          rm -f "$REPO_DIR/pool/main/"*-source_*.deb
+          find "$REPO_DIR/pool/main" -maxdepth 1 -type f -name '*.deb' -size +95M -print -delete
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
 
           cd "$REPO_DIR"

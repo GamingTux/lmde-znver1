@@ -125,7 +125,7 @@ for idx in "${!ALL_PKGS[@]}"; do
         for f in "$BDIR"/*.deb; do
             bn="$(basename "$f")"
             case "$bn" in
-                *-dbgsym_*.deb|*-dbg_*.deb|*-doc_*.deb|*-dev_*.deb|*-examples_*.deb) continue ;;
+                *-dbgsym_*.deb|*-dbg_*.deb|*-doc_*.deb|*-dev_*.deb|*-examples_*.deb|*-source_*.deb) continue ;;
             esac
             if [[ "$ONLY_MULTIARCH_I386_LIBS" == "1" ]]; then
                 [[ "$bn" == *_i386.deb ]] || continue
