@@ -283,8 +283,80 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  build-multiarch:
+    needs: plan-shards
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch existing gh-pages repo for delta skip
+        run: |
+          if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
+            mkdir -p ./repo
+          elif git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" ./repo; then
+            rm -rf ./repo/.git
+          else
+            mkdir -p ./repo
+          fi
+
+      - name: Build paired amd64 + i386 Multi-Arch libraries (libzstd, xz-utils, libxml2, expat)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ma-out
+          chmod -R 0777 /tmp/ma-out
+
+          run_ma_container() {
+            local platform="$1"
+            local image="$2"
+            local prefix="$3"
+            local only_i386="$4"
+            docker pull --platform "$platform" "$image"
+            docker run --rm --init --platform "$platform" \
+              -v "${GITHUB_WORKSPACE}:/src" \
+              -v /tmp/ma-out:/out \
+              -e SHARD_OUTPUT_DIR=/out \
+              -e PKG_LIST=/src/packages-multiarch.txt \
+              -e ONLY_MULTIARCH_I386_LIBS="$only_i386" \
+              -e BUILD_JOBS="$(nproc)" \
+              -w /src \
+              "$image" \
+              ${prefix} /bin/bash -euo pipefail -c '
+                export DEBIAN_FRONTEND=noninteractive
+                rm -f /etc/apt/sources.list.d/debian.sources
+                cat > /etc/apt/sources.list.d/lmde.list <<EOF
+deb [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
+deb-src [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
+deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+EOF
+                apt-get update
+                apt-get install -y --no-install-recommends ca-certificates curl python3 build-essential devscripts equivs fakeroot
+                chmod +x ./build-repo.sh
+                ./build-repo.sh
+              '
+          }
+
+          run_ma_container "linux/amd64" "debian:trixie" "" "0"
+          run_ma_container "linux/386" "i386/debian:trixie" "linux32" "1"
+          ls -lh /tmp/ma-out/
+
+      - name: Upload Multi-Arch shard artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-multiarch
+          path: /tmp/ma-out/
+          if-no-files-found: ignore
+          retention-days: 1
+
   publish-shards:
-    needs: [plan-shards, build-shard]
+    needs: [plan-shards, build-shard, build-multiarch]
     if: always() && needs.build-shard.result != 'cancelled' && github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 45

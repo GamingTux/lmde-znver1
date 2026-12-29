@@ -7,10 +7,12 @@ export LANG=C.UTF-8
 
 REPO_ROOT="$(pwd)"
 PKG_LIST="${PKG_LIST:-${REPO_ROOT}/packages.txt}"
-EXISTING_INDEX="${REPO_ROOT}/repo/dists/gigi/main/binary-amd64/Packages"
+HOST_DPKG_ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
+EXISTING_INDEX="${EXISTING_INDEX:-${REPO_ROOT}/repo/dists/gigi/main/binary-${HOST_DPKG_ARCH}/Packages}"
 SHARD_INDEX="${SHARD_INDEX:-1}"
 SHARD_TOTAL="${SHARD_TOTAL:-1}"
 OUT_DIR="${SHARD_OUTPUT_DIR:-${REPO_ROOT}/repo/pool/main}"
+ONLY_MULTIARCH_I386_LIBS="${ONLY_MULTIARCH_I386_LIBS:-0}"
 SUFFIX="+c0zn1"
 JOBS="${BUILD_JOBS:-$(nproc)}"
 
@@ -125,6 +127,9 @@ for idx in "${!ALL_PKGS[@]}"; do
             case "$bn" in
                 *-dbgsym_*.deb|*-dbg_*.deb|*-doc_*.deb|*-dev_*.deb|*-examples_*.deb) continue ;;
             esac
+            if [[ "$ONLY_MULTIARCH_I386_LIBS" == "1" ]]; then
+                [[ "$bn" == lib*_i386.deb ]] || continue
+            fi
             debs+=("$f")
         done
         shopt -u nullglob

@@ -1,0 +1,6 @@
+# High-impact Multi-Arch (amd64 + i386) libraries built as matched pairs
+# Ensures 100% Multi-Arch: same version parity with 32-bit NVIDIA/Steam libs
+libzstd
+xz-utils
+libxml2
+expat
