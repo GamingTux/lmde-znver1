@@ -1,0 +1,78 @@
+# Curated high-impact LMDE 7 (gigi) amd64 source packages for -march=znver1 (AMD Zen 1)
+# Note: zlib1g/zlib1g-dev are built separately via zlib-ng (--zlib-compat) in build-zlib-ng.yml
+
+# Compression & Archiving
+libzstd
+lz4
+xz-utils
+brotli
+bzip2
+gzip
+tar
+7zip
+
+# Databases, Crypto & Networking
+sqlite3
+openssl
+libgcrypt20
+nettle
+gnutls28
+curl
+openssh
+nghttp2
+pcre2
+libxml2
+expat
+json-c
+
+# Multimedia & Image Codecs
+ffmpeg
+x264
+x265
+dav1d
+opus
+libvorbis
+flac
+aom
+libvpx
+libjpeg-turbo
+libpng1.6
+libwebp
+tiff
+lcms2
+svt-av1
+
+# Desktop 2D Rendering & Cinnamon Stack
+pixman
+freetype
+harfbuzz
+fontconfig
+cairo
+pango1.0
+gdk-pixbuf
+glib2.0
+librsvg
+cinnamon
+cinnamon-desktop
+cinnamon-menus
+muffin
+cjs
+nemo
+xapp
+dbus-broker
+
+# Core CLI, Shell, Storage & Scripting
+bash
+dash
+coreutils
+grep
+sed
+mawk
+findutils
+diffutils
+apt
+dpkg
+rsync
+btrfs-progs
+vim
+python3.13

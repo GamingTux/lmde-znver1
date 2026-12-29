@@ -1,0 +1,10 @@
+repo/
+shard-out/
+__pycache__/
+*.deb
+*.ddeb
+*.buildinfo
+*.changes
+*.dsc
+*.tar.*
+.build_failed

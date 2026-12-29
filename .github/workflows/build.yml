@@ -1,0 +1,393 @@
+name: Build LMDE 7 (gigi) amd64 -march=znver1 APT Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: 'Parallel x86_64 builders (1 = delta/cron, 4-12 = parallel full build)'
+        required: false
+        type: choice
+        options:
+          - '1'
+          - '4'
+          - '8'
+          - '12'
+        default: '1'
+      force_rebuild:
+        description: 'Force full rebuild ignoring existing gh-pages pool'
+        required: false
+        type: boolean
+        default: false
+      sync_releases_only:
+        description: 'Only sync zlib-ng-znver1-latest release, re-sign & deploy gh-pages'
+        required: false
+        type: boolean
+        default: false
+  schedule:
+    - cron: '30 3 * * *'
+
+concurrency:
+  group: build-lmde-znver1-repo
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  # ==========================================================================
+  # Single-runner mode (daily cron, shards=1, or sync_releases_only)
+  # ==========================================================================
+  build-single:
+    if: github.event_name != 'workflow_dispatch' || inputs.sync_releases_only == true || (inputs.shards || '1') == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install bootstrap tools & configure LMDE 7 / Debian Trixie APT sources
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl python3 jq apt-utils gnupg dpkg-dev xz-utils
+          git config --global --add safe.directory '*'
+          rm -f /etc/apt/sources.list.d/debian.sources
+          cat > /etc/apt/sources.list.d/lmde.list <<'EOF'
+          deb [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
+          deb-src [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
+          deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+          deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+          deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+          EOF
+          apt-get update
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch existing gh-pages repo
+        run: |
+          if [[ "${{ inputs.force_rebuild }}" == "true" && "${{ inputs.sync_releases_only }}" != "true" ]]; then
+            mkdir -p ./repo
+          elif git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" ./repo; then
+            rm -rf ./repo/.git
+          else
+            mkdir -p ./repo
+          fi
+
+      - name: Fast delta pre-check
+        run: |
+          if [[ "${{ inputs.sync_releases_only }}" == "true" ]]; then
+            echo "NEED_BUILD=0" >> "$GITHUB_ENV"
+            echo "NEED_PUBLISH=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [[ "${{ github.event_name }}" != "schedule" || "${{ inputs.force_rebuild }}" == "true" ]]; then
+            echo "NEED_BUILD=1" >> "$GITHUB_ENV"
+            echo "NEED_PUBLISH=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import os, subprocess
+          idx = "./repo/dists/gigi/main/binary-amd64/Packages"
+          if not os.path.isfile(idx):
+              open(os.environ["GITHUB_ENV"], "a").write("NEED_BUILD=1\nNEED_PUBLISH=1\n")
+              raise SystemExit(0)
+          existing = {}
+          for st in open(idx, encoding="utf-8", errors="ignore").read().split("\n\n"):
+              p = s = v = ""
+              for l in st.splitlines():
+                  if l.startswith("Package: "): p = l[9:].strip()
+                  elif l.startswith("Source: "): s = l[8:].strip().split()[0]
+                  elif l.startswith("Version: "): v = l[9:].strip()
+              if not s: s = p
+              if v:
+                  existing.setdefault(s, set()).add(v)
+                  existing.setdefault(p, set()).add(v)
+          pkgs = [l.split("#", 1)[0].strip() for l in open("packages.txt")]
+          pkgs = [p for p in pkgs if p]
+          out = subprocess.check_output(["apt-cache", "showsrc", *pkgs], text=True, errors="ignore")
+          up = {}
+          for st in out.split("\n\n"):
+              sp = sv = ""
+              for l in st.splitlines():
+                  if l.startswith("Package: "): sp = l[9:].strip()
+                  elif l.startswith("Version: "): sv = l[9:].strip()
+              if not sp or not sv or "~bpo" in sv: continue
+              if sp not in up or subprocess.run(["dpkg", "--compare-versions", sv, "gt", up[sp]]).returncode == 0:
+                  up[sp] = sv
+          pending = [p for p in pkgs if up.get(p) and (up[p] + "+c0zn1") not in existing.get(p, set())]
+          if pending:
+              print(f"Updates needed for {len(pending)} packages: {', '.join(pending[:15])}")
+              open(os.environ["GITHUB_ENV"], "a").write("NEED_BUILD=1\nNEED_PUBLISH=1\n")
+          else:
+              print("All packages up to date — skipping build.")
+              open(os.environ["GITHUB_ENV"], "a").write("NEED_BUILD=0\nNEED_PUBLISH=0\n")
+          PY
+
+      - name: Install build tools & build pending packages
+        if: env.NEED_BUILD == '1'
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y --no-install-recommends build-essential devscripts equivs fakeroot
+          chmod +x ./build-repo.sh
+          ./build-repo.sh
+
+      - name: Sync zlib-ng release, prune, sign APT repo & generate index.html
+        if: env.NEED_PUBLISH == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          SUITE="gigi"
+          REPO_DIR="$(pwd)/repo"
+          mkdir -p "$REPO_DIR/pool/main" "$REPO_DIR/dists/${SUITE}/main/binary-amd64"
+
+          # Sync zlib-ng-znver1-latest release .debs if available
+          URLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/zlib-ng-znver1-latest" \
+            | jq -r '.assets[] | select(.name | endswith(".deb")) | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$URLS" ]]; then
+            rm -f "$REPO_DIR/pool/main/zlib1g_"*.deb "$REPO_DIR/pool/main/zlib1g-dev_"*.deb
+            for u in $URLS; do
+              curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
+            done
+          fi
+
+          python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
+
+          cd "$REPO_DIR"
+          apt-ftparchive packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
+          gzip -k -f "dists/${SUITE}/main/binary-amd64/Packages"
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="LMDE-ZNVER1" \
+            -o APT::FTPArchive::Release::Label="LMDE-ZNVER1" \
+            -o APT::FTPArchive::Release::Suite="${SUITE}" \
+            -o APT::FTPArchive::Release::Codename="${SUITE}" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release "dists/${SUITE}" > "dists/${SUITE}/Release"
+
+          if [[ -n "${GPG_PRIVATE_KEY:-}" ]]; then
+            export GNUPGHOME="$(mktemp -d)"
+            chmod 700 "$GNUPGHOME"
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --yes --import 2>/dev/null
+            rm -f "dists/${SUITE}/InRelease" "dists/${SUITE}/Release.gpg" lmde-znver1.gpg
+            gpg --batch --yes --digest-algo SHA512 --clearsign -o "dists/${SUITE}/InRelease" "dists/${SUITE}/Release"
+            gpg --batch --yes --digest-algo SHA512 -abs -o "dists/${SUITE}/Release.gpg" "dists/${SUITE}/Release"
+            gpg --batch --yes --export > lmde-znver1.gpg
+            rm -rf "$GNUPGHOME"
+          fi
+
+          PKG_COUNT="$(grep -c '^Package: ' "dists/${SUITE}/main/binary-amd64/Packages" || echo 0)"
+          POOL_MB="$(du -sm pool/main | awk '{print $1}')"
+          cat > index.html <<HTML
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>LMDE 7 amd64 (-march=znver1) APT Repository</title>
+          <style>body{font-family:system-ui,sans-serif;background:#0f1419;color:#e6edf3;max-width:760px;margin:3rem auto;padding:0 1.25rem;line-height:1.6}code,pre{background:#161b22;border:1px solid #30363d;border-radius:6px}pre{padding:1rem;overflow-x:auto}code{padding:.15rem .35rem}a{color:#58a6ff}</style>
+          </head><body>
+          <h1>LMDE 7 (gigi) amd64 — <code>-march=znver1</code></h1>
+          <p><strong>${PKG_COUNT}</strong> binary packages &middot; <strong>${POOL_MB} MiB</strong> pool &middot; Original Debian upstream build parameters + <code>-march=znver1 -mtune=znver1</code> + drop-in <code>zlib-ng</code>.</p>
+          <pre>curl -fsSL https://raw.githubusercontent.com/GamingTux/lmde-znver1/main/setup-lmde-znver1.sh | sudo bash
+          sudo apt upgrade</pre>
+          <p><a href="https://github.com/GamingTux/lmde-znver1">GitHub Repository</a> &middot; <a href="lmde-znver1.gpg">GPG Key</a> &middot; <a href="dists/gigi/main/binary-amd64/Packages">Packages Index</a></p>
+          </body></html>
+          HTML
+
+      - name: Deploy APT repository to GitHub Pages
+        if: env.NEED_PUBLISH == '1' && hashFiles('repo/dists/gigi/InRelease') != ''
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./repo
+          force_orphan: true
+
+  # ==========================================================================
+  # Parallel matrix shard mode (shards = 4 / 8 / 12)
+  # ==========================================================================
+  plan-shards:
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - id: gen
+        run: |
+          JSON="$(python3 -c "import json; print(json.dumps(list(range(1, int('${{ inputs.shards }}') + 1))))")"
+          echo "matrix=${JSON}" >> "$GITHUB_OUTPUT"
+
+  build-shard:
+    needs: plan-shards
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan-shards.outputs.matrix) }}
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install build tools & configure APT sources
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl python3 build-essential devscripts equivs fakeroot
+          git config --global --add safe.directory '*'
+          rm -f /etc/apt/sources.list.d/debian.sources
+          cat > /etc/apt/sources.list.d/lmde.list <<'EOF'
+          deb [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
+          deb-src [trusted=yes] http://packages.linuxmint.com gigi main upstream import backport
+          deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+          deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+          deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+          EOF
+          apt-get update
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch existing gh-pages repo for delta skip
+        run: |
+          if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
+            mkdir -p ./repo
+          elif git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" ./repo; then
+            rm -rf ./repo/.git
+          else
+            mkdir -p ./repo
+          fi
+
+      - name: Build shard ${{ matrix.shard }} / ${{ inputs.shards }}
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ inputs.shards }}
+          SHARD_OUTPUT_DIR: ${{ github.workspace }}/shard-out
+        run: |
+          chmod +x ./build-repo.sh
+          ./build-repo.sh
+
+      - name: Upload shard artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: shard-out/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  publish-shards:
+    needs: [plan-shards, build-shard]
+    if: always() && needs.build-shard.result != 'cancelled' && github.event_name == 'workflow_dispatch' && inputs.sync_releases_only != true && (inputs.shards || '1') != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install repo publishing tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl python3 jq apt-utils gnupg dpkg-dev xz-utils
+          git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch existing gh-pages repo
+        run: |
+          if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
+            mkdir -p ./repo
+          elif git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" ./repo; then
+            rm -rf ./repo/.git
+          else
+            mkdir -p ./repo
+          fi
+
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-shards
+          pattern: shard-*
+          merge-multiple: true
+
+      - name: Merge shards, sync zlib-ng, prune, sign & generate index.html
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          SUITE="gigi"
+          REPO_DIR="$(pwd)/repo"
+          mkdir -p "$REPO_DIR/pool/main" "$REPO_DIR/dists/${SUITE}/main/binary-amd64"
+
+          if [[ -d all-shards ]]; then
+            find all-shards -type f -name '*.deb' -exec cp -f {} "$REPO_DIR/pool/main/" \;
+            if ls all-shards/.failed_pkgs_* >/dev/null 2>&1; then
+              echo "=== Failed packages across shards ==="
+              cat all-shards/.failed_pkgs_*
+            fi
+          fi
+
+          URLS="$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/zlib-ng-znver1-latest" \
+            | jq -r '.assets[] | select(.name | endswith(".deb")) | .browser_download_url' 2>/dev/null || true)"
+          if [[ -n "$URLS" ]]; then
+            rm -f "$REPO_DIR/pool/main/zlib1g_"*.deb "$REPO_DIR/pool/main/zlib1g-dev_"*.deb
+            for u in $URLS; do
+              curl -fsSL -o "$REPO_DIR/pool/main/$(basename "$u")" "$u"
+            done
+          fi
+
+          python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
+
+          cd "$REPO_DIR"
+          apt-ftparchive packages pool/main > "dists/${SUITE}/main/binary-amd64/Packages"
+          gzip -k -f "dists/${SUITE}/main/binary-amd64/Packages"
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="LMDE-ZNVER1" \
+            -o APT::FTPArchive::Release::Label="LMDE-ZNVER1" \
+            -o APT::FTPArchive::Release::Suite="${SUITE}" \
+            -o APT::FTPArchive::Release::Codename="${SUITE}" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release "dists/${SUITE}" > "dists/${SUITE}/Release"
+
+          if [[ -n "${GPG_PRIVATE_KEY:-}" ]]; then
+            export GNUPGHOME="$(mktemp -d)"
+            chmod 700 "$GNUPGHOME"
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --yes --import 2>/dev/null
+            rm -f "dists/${SUITE}/InRelease" "dists/${SUITE}/Release.gpg" lmde-znver1.gpg
+            gpg --batch --yes --digest-algo SHA512 --clearsign -o "dists/${SUITE}/InRelease" "dists/${SUITE}/Release"
+            gpg --batch --yes --digest-algo SHA512 -abs -o "dists/${SUITE}/Release.gpg" "dists/${SUITE}/Release"
+            gpg --batch --yes --export > lmde-znver1.gpg
+            rm -rf "$GNUPGHOME"
+          fi
+
+          PKG_COUNT="$(grep -c '^Package: ' "dists/${SUITE}/main/binary-amd64/Packages" || echo 0)"
+          POOL_MB="$(du -sm pool/main | awk '{print $1}')"
+          echo "Published ${PKG_COUNT} packages (${POOL_MB} MiB pool)."
+          cat > index.html <<HTML
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>LMDE 7 amd64 (-march=znver1) APT Repository</title>
+          <style>body{font-family:system-ui,sans-serif;background:#0f1419;color:#e6edf3;max-width:760px;margin:3rem auto;padding:0 1.25rem;line-height:1.6}code,pre{background:#161b22;border:1px solid #30363d;border-radius:6px}pre{padding:1rem;overflow-x:auto}code{padding:.15rem .35rem}a{color:#58a6ff}</style>
+          </head><body>
+          <h1>LMDE 7 (gigi) amd64 — <code>-march=znver1</code></h1>
+          <p><strong>${PKG_COUNT}</strong> binary packages &middot; <strong>${POOL_MB} MiB</strong> pool &middot; Original Debian upstream build parameters + <code>-march=znver1 -mtune=znver1</code> + drop-in <code>zlib-ng</code>.</p>
+          <pre>curl -fsSL https://raw.githubusercontent.com/GamingTux/lmde-znver1/main/setup-lmde-znver1.sh | sudo bash
+          sudo apt upgrade</pre>
+          <p><a href="https://github.com/GamingTux/lmde-znver1">GitHub Repository</a> &middot; <a href="lmde-znver1.gpg">GPG Key</a> &middot; <a href="dists/gigi/main/binary-amd64/Packages">Packages Index</a></p>
+          </body></html>
+          HTML
+
+      - name: Deploy APT repository to GitHub Pages
+        if: hashFiles('repo/dists/gigi/InRelease') != ''
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./repo
+          force_orphan: true
