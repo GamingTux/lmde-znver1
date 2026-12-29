@@ -98,6 +98,8 @@ grep -n "znver1" arch/x86/Makefile | head -n 5
     --enable CC_OPTIMIZE_FOR_PERFORMANCE \
     --disable PREEMPT_NONE \
     --disable PREEMPT_VOLUNTARY \
+    --disable PREEMPT_LAZY \
+    --disable PREEMPT_RT \
     --enable PREEMPT \
     --enable PREEMPT_DYNAMIC \
     --disable HZ_100 \
@@ -116,6 +118,8 @@ grep -n "znver1" arch/x86/Makefile | head -n 5
     --enable LRU_GEN_ENABLED \
     --enable TRANSPARENT_HUGEPAGE_MADVISE \
     --enable TCP_CONG_BBR \
+    --disable DEFAULT_CUBIC \
+    --disable DEFAULT_RENO \
     --enable DEFAULT_BBR \
     --enable NET_SCH_FQ \
     --disable MODULE_COMPRESS_NONE \
