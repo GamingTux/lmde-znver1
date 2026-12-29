@@ -105,7 +105,7 @@ jobs:
           PKG_VER="$(cat /tmp/zlibng-work/out/pkg_ver.txt)"
           ZTAG="$(cat /tmp/zlibng-work/out/zlib_ng_tag.txt)"
           TITLE="zlib-ng ${ZTAG} (--zlib-compat) znver1 (${PKG_VER})"
-          NOTES="Drop-in ABI-compatible **zlib-ng ${ZTAG}** (\`--zlib-compat\`) built with **Clang-19 + LLD-19 + FullLTO + 2-Pass PGO + AVX2/PCLMULQDQ (`-march=znver1`)** for LMDE 7 amd64."
+          NOTES="Drop-in ABI-compatible **zlib-ng ${ZTAG}** (\`--zlib-compat\`) built with **Clang-19 + LLD-19 + FullLTO + 2-Pass PGO + AVX2/PCLMULQDQ (\`-march=znver1\`)** for LMDE 7 amd64 + i386."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             for old_a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
