@@ -1,10 +1,10 @@
-name: Build Linux 6.18 LTS -march=znver1 Desktop Kernel
+name: Build Debian Backports Linux LTS -march=znver1 Desktop Kernel
 
 on:
   workflow_dispatch:
     inputs:
       kernel_version:
-        description: 'Optional exact 6.18.x version (leave empty for latest 6.18 LTS)'
+        description: 'Optional exact Debian trixie-backports linux version (e.g. 7.3.8-1~bpo13+1; leave empty for latest)'
         required: false
         default: ''
       sync_to_repo:
@@ -40,22 +40,33 @@ jobs:
           if [[ -n "$REQ_VER" ]]; then
             UP_VER="$REQ_VER"
           else
-            UP_VER="$(curl -fsSL https://www.kernel.org/releases.json | python3 -c '
-          import json, sys
-          for r in json.load(sys.stdin)["releases"]:
-              if r["version"].startswith("6.18."):
-                  print(r["version"])
-                  break
+            UP_VER="$(curl -fsSL https://deb.debian.org/debian/dists/trixie-backports/main/binary-amd64/Packages.xz | python3 -c '
+          import lzma, subprocess, sys
+          data = lzma.decompress(sys.stdin.buffer.read()).decode("utf-8", errors="ignore")
+          best = ""
+          for st in data.split("\n\n"):
+              pkg = ver = ""
+              for line in st.splitlines():
+                  if line.startswith("Package: "):
+                      pkg = line[9:].strip()
+                  elif line.startswith("Version: "):
+                      ver = line[9:].strip()
+              if pkg == "linux-image-amd64" and ver:
+                  if not best or subprocess.run(["dpkg", "--compare-versions", ver, "gt", best]).returncode == 0:
+                      best = ver
+          print(best)
           ')"
           fi
+          [[ -n "$UP_VER" ]] || { echo "ERROR: Could not resolve trixie-backports linux-image-amd64 version" >&2; exit 1; }
+          echo "Resolved Debian trixie-backports kernel version: ${UP_VER}"
           echo "kernel_ver=${UP_VER}" >> "$GITHUB_OUTPUT"
           if [[ "${{ github.event_name }}" != "schedule" ]]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           CUR_TITLE="$(gh release view kernel-znver1-latest -R "${GITHUB_REPOSITORY}" --json name --jq '.name' 2>/dev/null || echo '')"
-          if [[ -n "$UP_VER" && "$CUR_TITLE" == *"Linux ${UP_VER}-lmde-znver1"* ]]; then
-            echo "Kernel ${UP_VER}-lmde-znver1 already up to date."
+          if [[ -n "$UP_VER" && "$CUR_TITLE" == *"(${UP_VER}+c0zn1)"* ]]; then
+            echo "Kernel (${UP_VER}+c0zn1) already up to date."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else
             echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -69,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build & NVIDIA-DKMS-verify Linux 6.18 LTS (-march=znver1) inside debian:trixie
+      - name: Build & NVIDIA-DKMS-verify Debian Backports Linux (-march=znver1) inside debian:trixie
         run: |
           set -euo pipefail
           mkdir -p /tmp/kernel-work/out
@@ -90,10 +101,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="kernel-znver1-latest"
-          KVER="$(cat /tmp/kernel-work/out/kernel_ver.txt)"
+          KREL="$(cat /tmp/kernel-work/out/kernel_ver.txt)"
           PKGVER="$(cat /tmp/kernel-work/out/pkg_ver.txt)"
-          TITLE="Linux ${KVER}-lmde-znver1 (${PKGVER})"
-          NOTES="Custom **Linux ${KVER} LTS** desktop/gaming kernel for LMDE 7 amd64 built with **GCC 14, \`-march=znver1 -mtune=znver1\`, \`PREEMPT\`, \`1000 Hz\`, \`NTSYNC\`, MGLRU, BBR, Btrfs/ZRAM zstd**, and verified against **NVIDIA Open DKMS**."
+          TITLE="Linux ${KREL} (${PKGVER})"
+          NOTES="Custom **Linux ${KREL}** desktop/gaming kernel for LMDE 7 amd64 built from official **Debian \`trixie-backports\` kernel sources & config** (\`${PKGVER}\`) with **GCC 14, \`-march=znver1 -mtune=znver1\`, \`PREEMPT\`, \`1000 Hz\`, \`NTSYNC\`, MGLRU, BBR, Btrfs/ZRAM zstd**, and verified against **NVIDIA Open DKMS**."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             for old_a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do

@@ -8,7 +8,7 @@ export LANG=C.UTF-8
 WORK_DIR="${WORK_DIR:-/work}"
 OUT_DIR="${WORK_DIR}/out"
 JOBS="${BUILD_JOBS:-$(nproc)}"
-KVER="${KERNEL_VERSION:-}"
+DEB_VER="${KERNEL_VERSION:-}"
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
@@ -16,41 +16,58 @@ log() {
     printf '[%s] [kernel-znver1] %s\n' "$(date -u +%H:%M:%S)" "$*"
 }
 
-log "=== 1. Installing kernel build dependencies & Debian Trixie baseline config ==="
+log "=== 1. Configuring Debian trixie-backports & installing build dependencies ==="
+cat > /etc/apt/sources.list.d/trixie-backports.list <<'EOF'
+deb https://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
+EOF
 apt-get update
 apt-get install -y --no-install-recommends \
     build-essential bc bison flex libssl-dev libelf-dev libdw-dev debhelper kmod cpio rsync \
-    zstd xz-utils curl ca-certificates python3 dpkg-dev devscripts git \
-    linux-image-amd64
+    zstd xz-utils curl ca-certificates python3 dpkg-dev devscripts git
 
-if [[ -z "$KVER" ]]; then
-    KVER="$(curl -fsSL https://www.kernel.org/releases.json | python3 -c '
-import json, sys
-for r in json.load(sys.stdin)["releases"]:
-    if r["version"].startswith("6.18."):
-        print(r["version"])
-        break
+if [[ -z "$DEB_VER" ]]; then
+    DEB_VER="$(apt-cache show linux-image-amd64 | python3 -c '
+import subprocess, sys
+best = ""
+for line in sys.stdin:
+    if line.startswith("Version: "):
+        v = line.split(":", 1)[1].strip()
+        if "~bpo13" not in v:
+            continue
+        if not best or subprocess.run(["dpkg", "--compare-versions", v, "gt", best]).returncode == 0:
+            best = v
+print(best)
 ')"
 fi
-[[ -n "$KVER" ]] || { echo "ERROR: Could not resolve Linux 6.18.x LTS version" >&2; exit 1; }
+[[ -n "$DEB_VER" ]] || { echo "ERROR: Could not resolve Debian trixie-backports linux version" >&2; exit 1; }
+KVER="${DEB_VER%%-*}"
+KSERIES="$(printf '%s' "$KVER" | cut -d. -f1,2)"
 LOCALVER="-lmde-znver1"
-KREL="${KVER}${LOCALVER}"
-PKGVER="${KVER}-1+c0zn1"
-TARBALL_URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KVER}.tar.xz"
-log "Target kernel: ${KREL} (pkg version: ${PKGVER})"
+PKGVER="${DEB_VER}+c0zn1"
+log "Target Debian backports kernel: ${DEB_VER} (series ${KSERIES}, pkg version: ${PKGVER})"
 
-log "=== 2. Downloading & extracting Linux ${KVER} ==="
-cd "$WORK_DIR"
-curl -fsSL -o "linux-${KVER}.tar.xz" "$TARBALL_URL"
-rm -rf "linux-${KVER}"
-tar -xf "linux-${KVER}.tar.xz"
-rm -f "linux-${KVER}.tar.xz"
-cd "linux-${KVER}"
+log "=== 2. Installing & extracting Debian linux-source-${KSERIES} + linux-config-${KSERIES} ==="
+apt-get install -y --no-install-recommends -t trixie-backports \
+    "linux-source-${KSERIES}=${DEB_VER}" \
+    "linux-config-${KSERIES}=${DEB_VER}"
 
-log "=== 3. Applying Debian Trixie baseline .config + Zen 1 Desktop/Gaming tuning ==="
-BASE_CFG="$(ls -1 /boot/config-* | sort -V | tail -n 1)"
-test -f "$BASE_CFG"
-cp -f "$BASE_CFG" .config
+SRC_TAR="/usr/src/linux-source-${KSERIES}.tar.xz"
+test -f "$SRC_TAR"
+rm -rf "${WORK_DIR}/src"
+mkdir -p "${WORK_DIR}/src"
+tar -xf "$SRC_TAR" -C "${WORK_DIR}/src" --strip-components=1
+cd "${WORK_DIR}/src"
+
+log "=== 3. Applying official Debian ${KSERIES} .config + Zen 1 Desktop/Gaming tuning ==="
+CFG_FILE="$(find "/usr/src/linux-config-${KSERIES}" -maxdepth 2 -type f -name 'config.amd64_none_amd64*' | sort | head -n 1)"
+test -n "$CFG_FILE" && test -f "$CFG_FILE"
+log "Using official Debian config: ${CFG_FILE}"
+if [[ "$CFG_FILE" == *.xz ]]; then
+    xz -dc "$CFG_FILE" > .config
+else
+    cp -f "$CFG_FILE" .config
+fi
+test -s .config
 
 # Safely patch arch/x86/Makefile BEFORE -mno-sse/-mno-avx so kernel FPU rules remain 100% intact
 python3 - <<'PY'
@@ -77,6 +94,7 @@ grep -n "znver1" arch/x86/Makefile | head -n 5
     --disable DEBUG_INFO_DWARF4 \
     --disable DEBUG_INFO_DWARF5 \
     --enable DEBUG_INFO_NONE \
+    --disable X86_NATIVE_CPU \
     --enable CC_OPTIMIZE_FOR_PERFORMANCE \
     --disable PREEMPT_NONE \
     --disable PREEMPT_VOLUNTARY \
@@ -111,6 +129,9 @@ grep -n "znver1" arch/x86/Makefile | head -n 5
     --disable VMWARE_BALLOON
 
 make olddefconfig
+KREL="$(make -s kernelrelease LOCALVERSION="$LOCALVER")"
+[[ -n "$KREL" ]] || { echo "ERROR: Could not determine kernelrelease" >&2; exit 1; }
+log "Resolved KERNELRELEASE: ${KREL}"
 
 log "=== Verifying key Kconfig options ==="
 for opt in CONFIG_PREEMPT=y CONFIG_HZ_1000=y CONFIG_NTSYNC=y CONFIG_BTRFS_FS=y CONFIG_DEFAULT_BBR=y CONFIG_LRU_GEN_ENABLED=y; do
@@ -171,7 +192,7 @@ dkms status | grep -q "nvidia/${NV_VER}, ${KREL}"
 log "PASS: nvidia/${NV_VER} DKMS compiled cleanly against ${KREL}!"
 
 (cd "$OUT_DIR" && sha256sum *.deb > SHA256SUMS.txt)
-printf '%s\n' "$KVER" > "${OUT_DIR}/kernel_ver.txt"
+printf '%s\n' "$KREL" > "${OUT_DIR}/kernel_ver.txt"
 printf '%s\n' "$PKGVER" > "${OUT_DIR}/pkg_ver.txt"
 ls -lh "$OUT_DIR"
 log "SUCCESS: Built & NVIDIA-DKMS-verified Linux ${KREL}!"
