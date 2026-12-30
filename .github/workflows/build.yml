@@ -218,7 +218,7 @@ jobs:
             curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
           fi
 
-          rm -f "$REPO_DIR/pool/main/"*-source_*.deb "$REPO_DIR/pool/main/"libdpkg-perl_*.deb
+          rm -f "$REPO_DIR/pool/main/"*-source_*.deb "$REPO_DIR/pool/main/"libdpkg-perl_*.deb "$REPO_DIR/pool/main/"libcrypt1_*.deb
           find "$REPO_DIR/pool/main" -maxdepth 1 -type f -name '*.deb' -size +95M -print -delete
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
           python3 - "$REPO_DIR/pool/main" <<'PY'
@@ -455,7 +455,7 @@ jobs:
             curl -fsSL "$I386_URL" | tar -xz -C "$REPO_DIR/pool/main" || true
           fi
 
-          rm -f "$REPO_DIR/pool/main/"*-source_*.deb "$REPO_DIR/pool/main/"libdpkg-perl_*.deb
+          rm -f "$REPO_DIR/pool/main/"*-source_*.deb "$REPO_DIR/pool/main/"libdpkg-perl_*.deb "$REPO_DIR/pool/main/"libcrypt1_*.deb
           find "$REPO_DIR/pool/main" -maxdepth 1 -type f -name '*.deb' -size +95M -print -delete
           python3 ./scripts/prune-old-debs.py "$REPO_DIR/pool/main" || true
           python3 - "$REPO_DIR/pool/main" <<'PY'

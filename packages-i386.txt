@@ -76,7 +76,6 @@ libx11
 libxau
 libxcb
 libxcomposite
-libxcrypt
 libxcursor
 libxdamage
 libxdmcp

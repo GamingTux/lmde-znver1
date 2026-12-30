@@ -514,7 +514,6 @@ libxau
 libxaw
 libxcb
 libxcomposite
-libxcrypt
 libxcursor
 libxcvt
 libxdamage

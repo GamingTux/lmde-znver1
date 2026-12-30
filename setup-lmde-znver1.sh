@@ -35,7 +35,7 @@ Package: *
 Pin: origin "gamingtux.github.io"
 Pin-Priority: 700
 
-Package: firmware-* yt-dlp
+Package: firmware-linux firmware-linux-nonfree firmware-misc-nonfree firmware-amd-graphics firmware-atheros firmware-bnx2 firmware-bnx2x firmware-brcm80211 firmware-cavium firmware-cirrus firmware-intel-graphics firmware-intel-misc firmware-intel-sound firmware-ipw2x00 firmware-ivtv firmware-iwlwifi firmware-libertas firmware-marvell-prestera firmware-mediatek firmware-myricom firmware-netronome firmware-netxen firmware-qlogic firmware-realtek firmware-siano yt-dlp
 Pin: release n=trixie-backports
 Pin-Priority: 700
 EOF
