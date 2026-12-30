@@ -63,7 +63,6 @@ diffutils
 apt
 dpkg
 rsync
-btrfs-progs
 vim
 python3.13
 aalib
@@ -651,7 +650,6 @@ pcsc-lite
 perl-openssl-defaults
 pillow
 pinentry
-pipewire
 pkcs11-helper
 pkgconf
 plocate
@@ -784,7 +782,6 @@ webp-pixbuf-loader
 webrtc-audio-processing
 wget
 wireless-tools
-wireplumber
 wmctrl
 woff2
 wpa

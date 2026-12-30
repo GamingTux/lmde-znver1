@@ -13,6 +13,7 @@ SHARD_INDEX="${SHARD_INDEX:-1}"
 SHARD_TOTAL="${SHARD_TOTAL:-1}"
 OUT_DIR="${SHARD_OUTPUT_DIR:-${REPO_ROOT}/repo/pool/main}"
 ONLY_MULTIARCH_I386_LIBS="${ONLY_MULTIARCH_I386_LIBS:-0}"
+ALLOW_BACKPORTS="${ALLOW_BACKPORTS:-0}"
 SUFFIX="+c0zn1"
 JOBS="${BUILD_JOBS:-$(nproc)}"
 
@@ -60,9 +61,10 @@ fi
 
 resolve_upstream_ver() {
     local pkg="$1"
-    python3 - "$pkg" <<'PY'
+    python3 - "$pkg" "$ALLOW_BACKPORTS" <<'PY'
 import subprocess, sys
 pkg = sys.argv[1]
+allow_bpo = sys.argv[2] == "1"
 try:
     out = subprocess.check_output(["apt-cache", "showsrc", pkg], text=True, stderr=subprocess.DEVNULL, errors="ignore")
 except subprocess.CalledProcessError:
@@ -73,7 +75,7 @@ for stanza in out.split("\n\n"):
     for line in stanza.splitlines():
         if line.startswith("Package: "): sp = line[9:].strip()
         elif line.startswith("Version: "): sv = line[9:].strip()
-    if sp != pkg or not sv or "~bpo" in sv:
+    if sp != pkg or not sv or (not allow_bpo and "~bpo" in sv):
         continue
     if not best or subprocess.run(["dpkg", "--compare-versions", sv, "gt", best]).returncode == 0:
         best = sv
@@ -112,7 +114,11 @@ for idx in "${!ALL_PKGS[@]}"; do
     if (
         cd "$BDIR"
         apt-get source "${pkg}=${up_ver}"
-        apt-get build-dep -y "${pkg}=${up_ver}"
+        if [[ "$ALLOW_BACKPORTS" == "1" ]]; then
+            apt-get build-dep -y -t trixie-backports "${pkg}=${up_ver}" || apt-get build-dep -y "${pkg}=${up_ver}"
+        else
+            apt-get build-dep -y "${pkg}=${up_ver}"
+        fi
         SRC_SUBDIR="$(find "$BDIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
         [[ -d "$SRC_SUBDIR" ]]
         cd "$SRC_SUBDIR"

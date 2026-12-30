@@ -1,0 +1,5 @@
+# Selected Debian trixie-backports C/C++ packages built natively with -march=znver1
+btrfs-progs
+nvidia-vaapi-driver
+pipewire
+wireplumber

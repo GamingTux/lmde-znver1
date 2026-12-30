@@ -34,6 +34,10 @@ cat > /etc/apt/preferences.d/lmde-znver1.pref <<'EOF'
 Package: *
 Pin: origin "gamingtux.github.io"
 Pin-Priority: 700
+
+Package: firmware-* yt-dlp
+Pin: release n=trixie-backports
+Pin-Priority: 700
 EOF
 
 echo "==> Running apt-get update"

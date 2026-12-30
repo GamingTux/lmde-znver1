@@ -71,6 +71,8 @@ jobs:
           deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
           deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
           deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+          deb http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
           EOF
           apt-get update
 
@@ -117,17 +119,27 @@ jobs:
                   existing.setdefault(p, set()).add(v)
           pkgs = [l.split("#", 1)[0].strip() for l in open("packages.txt")]
           pkgs = [p for p in pkgs if p]
-          out = subprocess.check_output(["apt-cache", "showsrc", *pkgs], text=True, errors="ignore")
+          bpo_pkgs = []
+          if os.path.isfile("packages-backports.txt"):
+              bpo_pkgs = [l.split("#", 1)[0].strip() for l in open("packages-backports.txt")]
+              bpo_pkgs = [p for p in bpo_pkgs if p]
+          all_check = pkgs + bpo_pkgs
+          out = subprocess.check_output(["apt-cache", "showsrc", *all_check], text=True, errors="ignore")
           up = {}
+          up_bpo = {}
           for st in out.split("\n\n"):
               sp = sv = ""
               for l in st.splitlines():
                   if l.startswith("Package: "): sp = l[9:].strip()
                   elif l.startswith("Version: "): sv = l[9:].strip()
-              if not sp or not sv or "~bpo" in sv: continue
+              if not sp or not sv: continue
+              if sp not in up_bpo or subprocess.run(["dpkg", "--compare-versions", sv, "gt", up_bpo[sp]]).returncode == 0:
+                  up_bpo[sp] = sv
+              if "~bpo" in sv: continue
               if sp not in up or subprocess.run(["dpkg", "--compare-versions", sv, "gt", up[sp]]).returncode == 0:
                   up[sp] = sv
           pending = [p for p in pkgs if up.get(p) and (up[p] + "+c0zn1") not in existing.get(p, set())]
+          pending += [p for p in bpo_pkgs if up_bpo.get(p) and (up_bpo[p] + "+c0zn1") not in existing.get(p, set())]
           if pending:
               print(f"Updates needed for {len(pending)} packages: {', '.join(pending[:15])}")
               open(os.environ["GITHUB_ENV"], "a").write("NEED_BUILD=1\nNEED_PUBLISH=1\n")
@@ -143,6 +155,9 @@ jobs:
           apt-get install -y --no-install-recommends build-essential devscripts equivs fakeroot
           chmod +x ./build-repo.sh
           ./build-repo.sh
+          if [[ -f ./packages-backports.txt ]]; then
+            ALLOW_BACKPORTS=1 PKG_LIST="$(pwd)/packages-backports.txt" ./build-repo.sh
+          fi
 
       - name: Sync zlib-ng release, prune, sign APT repo & generate index.html
         if: env.NEED_PUBLISH == '1'
@@ -311,6 +326,8 @@ jobs:
           deb-src http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
           deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
           deb-src http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+          deb http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
+          deb-src http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware
           EOF
           apt-get update
 
@@ -334,6 +351,9 @@ jobs:
         run: |
           chmod +x ./build-repo.sh
           ./build-repo.sh
+          if [[ "${SHARD_INDEX}" == "1" && -f ./packages-backports.txt ]]; then
+            ALLOW_BACKPORTS=1 PKG_LIST="$(pwd)/packages-backports.txt" SHARD_INDEX=1 SHARD_TOTAL=1 ./build-repo.sh
+          fi
 
       - name: Upload shard artifacts
         if: always()
