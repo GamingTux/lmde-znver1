@@ -1,0 +1,31 @@
+Architectures: amd64 i386
+Codename: gigi
+Components: main
+Date: Sat, 02 Jan 2027 11:18:38 +0000
+Label: LMDE-ZNVER1
+Origin: LMDE-ZNVER1
+Suite: gigi
+MD5Sum:
+ 5d846eed84b1b3653bacba7b87b12cb6              147 Release
+ c462ff6824a30df17f3d9c291fad86b9          2842571 main/binary-amd64/Packages
+ 6bd276174839666d1733b4db1ee0202a           904395 main/binary-amd64/Packages.gz
+ 8d2f322760aeb556482745945d2acfc2           617313 main/binary-i386/Packages
+ 50ea6b71820d22beee2b1ef27e92a27c           193034 main/binary-i386/Packages.gz
+SHA1:
+ a3fce71389000956866540b9b6fcd2f046277941              147 Release
+ a908fb4e525fe7e283e78f8e609dcfc35d6daf2a          2842571 main/binary-amd64/Packages
+ f25ecc4dc0bb656fda2d12b9fb064e0df15c4e80           904395 main/binary-amd64/Packages.gz
+ 6231ea933b3a915b41046c2d44f1744f3e8248e0           617313 main/binary-i386/Packages
+ 9f5ea4087ca26d179dd9919640528a19bb09fdb8           193034 main/binary-i386/Packages.gz
+SHA256:
+ 9f2d6996ff28af18bb8fc1c270d851b3c2b538489728bc1b32af6dec7ef8180f              147 Release
+ 7a7ca378da920f1dc4a13296b1e59d6451e6a03e2b76319ee24eeefc78b86dcf          2842571 main/binary-amd64/Packages
+ 7ae2447af4afaf1ae4dbff24f7d28e85498669bb808aa01c91130a084dd64f0c           904395 main/binary-amd64/Packages.gz
+ 352dd158a6289c6af2050701d114c2e85aa59808ed630f8c389d9b31e6fdf744           617313 main/binary-i386/Packages
+ 2aa85b2ad1f3e01f2edab69aa0c2c87d2d51e9e978b48ba35e10ee7990435771           193034 main/binary-i386/Packages.gz
+SHA512:
+ 15aef8f684d86d35ef4279845ec0347f5e751597056ff7b0fe93c2292163752837820bd7b57e92221bc459736555df8b5fcf43e8db1907c2b0fa88aaa3864e90              147 Release
+ c1c295462612f0064f340c3ddc92c2567502cd4216063c5b8e6471b5274f90d8de961ad24306f2fd7d037e716bcef38dc7deda1bd540bc1bea8299c2b3235f6f          2842571 main/binary-amd64/Packages
+ 985df9e255a7a2f9a9778df1ed563f820ef0dd062b7a4c2929c06ad5aab98dc006a1e102bdd085f28d6c0af8005093801d95ee26d36110bbed39fe8af09441d0           904395 main/binary-amd64/Packages.gz
+ 19b74d44388af3250d4655ca6c64deed547fe7bef1b0b8339b428e5d50405325b5202c61a2d983a3d4f4db0faa905148c72727fe319ecf7476de4f2dbb5b2d59           617313 main/binary-i386/Packages
+ aeea8c4fd4d0fa44cdcaa2b2b2dca3cb7be7c398d96190eac12e51b7d4a2f898e484edf6767e948d167959a50afdf8d39e983b62c1e8441d841431bf3f6bd289           193034 main/binary-i386/Packages.gz
